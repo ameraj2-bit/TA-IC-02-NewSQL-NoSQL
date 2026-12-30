@@ -1,0 +1,102 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{csquotes}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2cm]{geometry}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{referencias.bib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\cod}[1]{\texttt{#1}}
+\renewcommand*{\bibfont}{\small}
+\setlength{\bibitemsep}{2pt}
+
+\begin{document}
+
+\begin{center}
+	{\large\bfseries Universidad Técnica Estatal de Quevedo}\\
+	Facultad de Ciencias de la Computación · Carrera de Software\\[4pt]
+	{\Large\bfseries TA-IC-02 — NewSQL frente a NoSQL}\\[2pt]
+	CockroachDB y Apache Cassandra aplicados al PFC Revisión Técnica Vehicular (RTV)
+\end{center}
+
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+	\toprule
+	\textbf{Asignatura} & Aplicaciones Distribuidas · Paralelo A · SPA 2026–2027 \\
+	\textbf{Docente} & Dr. Gleiston Cicerón Guerrero Ulloa \\
+	\textbf{Estudiante} & Allison Michelle Mera Jumbo \\
+	\textbf{Repositorio} & \url{https://github.com/ameraj2-bit/TA-IC-02-NewSQL-NoSQL} \\
+	\bottomrule
+\end{tabularx}
+
+\section*{1. Selección de los sistemas}
+Se eligió CockroachDB como sistema NewSQL y Apache Cassandra como sistema NoSQL porque resuelven el mismo problema con decisiones opuestas. CockroachDB coordina las réplicas por consenso y ofrece transacciones ACID con SQL \cite{taft2020}. Cassandra admite escrituras en cualquier réplica y acepta una consistencia más débil para mantenerse disponible \cite{lakshman2010,cassdocs}.
+
+\section*{2. Ficha comparativa}
+\begin{table}[h!]
+\centering
+\small
+\renewcommand{\arraystretch}{1.12}
+\caption{CockroachDB y Cassandra según los siete criterios de la actividad.}
+\begin{tabularx}{\textwidth}{@{}L{2.5cm}YY@{}}
+	\toprule
+	\textbf{Criterio} & \textbf{CockroachDB (NewSQL)} & \textbf{Apache Cassandra (NoSQL)} \\
+	\midrule
+	Modelo de datos & Relacional con SQL, sobre un almacén clave-valor distribuido \cite{crdbdocs}. & Columnas anchas particionadas; se consulta con CQL, sin \textit{joins} distribuidos ni claves foráneas \cite{cassdocs}. \\
+	\addlinespace
+	Fragmentación & Por rango: el espacio ordenado de claves se divide en tramos contiguos \cite{crdbdocs}. El hash es opcional, mediante índices específicos \cite{crdbdocs}. & Por hash: la clave de partición se ubica en un anillo de tokens con hashing consistente \cite{cassdocs}. \\
+	\addlinespace
+	Replicación & Tres réplicas por defecto \cite{crdbdocs}. Cada rango forma un grupo Raft y confirma la escritura con la mayoría \cite{crdbdocs}. & Sin líder: toda réplica acepta escrituras. El factor de replicación se define por keyspace. \\
+	\addlinespace
+	Niveles de consistencia & Aislamiento SERIALIZABLE por defecto y READ COMMITTED opcional; permite lecturas históricas con AS OF SYSTEM TIME \cite{crdbdocs}. & Ajustable por operación: ANY (solo escritura), ONE, TWO, THREE, QUORUM, LOCAL\_QUORUM, EACH\_QUORUM, LOCAL\_ONE y ALL \cite{cassdocs}. \\
+	\addlinespace
+	Partición de red (CAP y PACELC) & CP: Deja de atender antes que arriesgar un resultado incoherente \cite{crdbdocs}. Se interpreta como PC/EC, porque también sin fallos espera a la mayoría \cite{crdbdocs,abadi2012}. & AP: Responde aunque el dato pueda no ser el último \cite{cassdocs}. PACELC la clasifica como PA/EL en su configuración por defecto \cite{abadi2012}. \\
+	\addlinespace
+	Transacciones & ACID sobre filas y tablas arbitrarias, aunque estén en nodos distintos \cite{crdbdocs}. & Sin transacciones entre particiones; las transacciones ligeras (Paxos) comparan y escriben dentro de una sola partición \cite{cassdocs}. \\
+	\addlinespace
+	Caso de uso típico & Procesamiento transaccional (OLTP) distribuido que exige datos correctos \cite{crdbdocs}. & Gran volumen de escrituras con alta disponibilidad, como la búsqueda en mensajes de Facebook que le dio origen \cite{lakshman2010}. \\
+	\bottomrule
+\end{tabularx}
+\end{table}
+
+
+
+\section*{3. Análisis: elección para el PFC}
+\textbf{Para el PFC se usaría CockroachDB.} El sistema RTV gestiona el turno, el pago y la inspección de un vehículo, y se divide en dos servicios: Turnos y Pagos, e Inspecciones. Lo decisivo no es cuántos datos escribe, sino que una escritura equivocada permitiría inspeccionar un vehículo que no ha pagado.
+\\
+
+\textbf{Escrituras frecuentes.} Según los contratos OpenAPI del equipo (prefijo /api/v1), cada revisión registra un turno (POST /turnos), un pago (POST /pagos), una autorización, el inicio de la inspección y el resultado de cada prueba (POST /inspecciones/\{id\}/pruebas). La autorización es la más delicada. El prototipo la ejecuta en una transacción que bloquea el turno, comprueba que el pago esté confirmado e inserta una única autorización por turno. Son tres tablas que deben verse en un mismo estado. CockroachDB conserva ese diseño, porque sus transacciones abarcan varias tablas y sus lecturas no devuelven un pago desactualizado.
+En Cassandra habría que rediseñarlo. Si dos solicitudes llegan a la vez a réplicas distintas, ambas pueden aceptarse y luego prevalece la de marca de tiempo más reciente \cite{cassdocs}. Una transacción ligera lo evitaría si turno, pago y autorización compartieran partición. 
+\\
+
+\textbf{Consultas frecuentes.} El personal consulta un turno o un pago por su identificador, lista los turnos de un vehículo y revisa el historial de inspecciones por placa. Las primeras son búsquedas por clave que ambos sistemas resuelven bien. En el historial por placa Cassandra sería competitiva, con una tabla particionada por placa; el costo es duplicar datos por cada forma de consulta. En CockroachDB basta un índice secundario, y el listado puede tolerar una lectura ligeramente atrasada.
+\\
+
+\textbf{Comportamiento ante fallos.} Con tres réplicas, CockroachDB tolera la caída de una \cite{crdbdocs}. Si se pierde la mayoría, el servicio se detiene. Para este dominio es preferible: un turno puede reprogramarse, mientras que una autorización duplicada o sin pago compromete la validez del trámite. Cassandra en cambio trasladaría a la aplicación la tarea de corregir las inconsistencias.
+\\
+
+\textbf{Costos y límites de la elección.} Cada escritura espera a la mayoría de las réplicas, y las transacciones en conflicto pueden tener que reiniciarse \cite{taft2020}, por lo que los servicios deberían prever reintentos. Además, el identificador numérico del turno, si crece en secuencia, concentraría las escrituras en un solo rango; un índice fragmentado por hash lo corrige \cite{crdbdocs}. A favor pesa que el PFC ya usa PostgreSQL y CockroachDB admite su protocolo y un dialecto similar \cite{crdbdocs}.
+\\
+
+Hay dos limitaciones. Primero, el equipo no ha medido la carga del sistema; las frecuencias se deducen del flujo de una revisión. Para un solo centro, PostgreSQL podría bastar, y CockroachDB se justifica si se necesita tolerar la caída de un nodo o sumar sedes. Segundo, ninguna de las dos bases vuelve atómica una operación entre servicios con bases separadas
+
+Cassandra sería la mejor opción si el PFC recibiera lecturas continuas de los equipos de inspección a gran escala, donde perder el orden exacto de un dato importa menos que dejar de registrarlo.
+
+\section*{4. Declaración de uso de inteligencia artificial}
+Se utilizó Claude (Anthropic, modelo Opus 5.6) para localizar la documentación oficial, realizar una traducción y resumen de las mismas, preparar la plantilla LaTeX y corregir la ortografía y gramática del texto.
+
+\newpage
+
+\printbibliography[title={Referencias}]
+
+\end{document}
